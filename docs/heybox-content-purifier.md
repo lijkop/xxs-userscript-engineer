@@ -1,6 +1,6 @@
 # 小黑盒内容净化器
 
-> 版本：4.2.2 · 作者：小小薯（XXS） · 反馈：[Telegram 频道](https://t.me/zzyyffxx)
+> 版本：4.2.3 · 作者：小小薯（XXS） · 反馈：[Telegram 频道](https://t.me/zzyyffxx)
 
 ## 简介
 
@@ -57,6 +57,11 @@
 - `https://*.xiaoheihe.cn/app/bbs/*`
 
 ## 更新日志
+
+### 4.2.3
+- 修复：小黑盒卡片改版后底栏类名从 `content-list__comment-cnt` / `content-list__like-cnt` / `content-tag-text` 换成 `bbs-new-style-bottom__*`，导致「0 赞 / 0 评」与分区过滤全部失效（读取为 -1 视为未知，规则永不命中）
+- 读取计数时区分「元素不存在」与「元素存在但为空」：前者视为未知不屏蔽，后者按 0 计算
+- 分区文字改为拼接多个 `bbs-new-style-bottom__rich-node`，并剔除「2分钟前 / 昨天12:18」这类时间节点，避免分区规则误命中时间文字；旧版 `content-tag-text` 仍作回退
 
 ### 4.2.2
 - 修复：在帖文之间切换时，复制结果仍是上一条帖子的数据（单页应用换帖不刷新页面，采集结果未清空）

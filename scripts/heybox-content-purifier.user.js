@@ -2,7 +2,7 @@
 // @name         小黑盒内容净化器
 // @name:en      HeyBox Content Purifier
 // @namespace    https://heybox.com/
-// @version      4.2.2
+// @version      4.2.3
 // @description  小黑盒论坛内容过滤：按关键词、零赞零评、分区过滤帖子，净化评论区（插眼、关键词、纯表情、楼中楼），并支持一键导出评论区为 Markdown。反馈问题请加入 Telegram 频道：https://t.me/zzyyffxx，通过这里联系我，修 Bug 更快。
 // @description:zh-CN 小黑盒论坛内容过滤：按关键词、零赞零评、分区过滤帖子，净化评论区（插眼、关键词、纯表情、楼中楼），并支持一键导出评论区为 Markdown。反馈问题请加入 Telegram 频道：https://t.me/zzyyffxx，通过这里联系我，修 Bug 更快。
 // @description:en Filter Xiaoheihe posts and comments (keywords, zero engagement, sections, emoji-only, nested replies), plus one-click export of the comment section to Markdown. Feedback via Telegram: https://t.me/zzyyffxx
@@ -52,6 +52,49 @@
     // ==========================================
     // 2. 核心引擎
     // ==========================================
+    // 2025-11 小黑盒改版：卡片底栏换成 bbs-new-style-bottom__*，
+    // 旧的 content-list__*-cnt / content-tag-text 已不存在，仅作回退保留。
+    const CARD_SEL = {
+        title: ['.bbs-content__title'],
+        content: ['.bbs-content__content'],
+        partition: ['.bbs-new-style-bottom__rich-node', '.content-tag-text'],
+        comment: ['.bbs-new-style-bottom__comment', '.content-list__comment-cnt'],
+        like: ['.bbs-new-style-bottom__like', '.content-list__like-cnt']
+    };
+
+    const pick = (root, list) => {
+        for (const sel of list) {
+            const el = root.querySelector(sel);
+            if (el) return el;
+        }
+        return null;
+    };
+
+    const readText = (root, list) => {
+        const el = pick(root, list);
+        return el ? (el.innerText || el.textContent || '').trim() : '';
+    };
+
+    /** 计数元素存在但文字为空时按 0 算；元素整体不存在返回 -1（未知，不据此屏蔽） */
+    const readCount = (root, list) => {
+        const el = pick(root, list);
+        if (!el) return -1;
+        const digits = (el.innerText || el.textContent || '').replace(/[^0-9]/g, '');
+        return digits ? parseInt(digits, 10) : 0;
+    };
+
+    /** 分区：新版把话题/榜单文字放进多个 rich-node，同一容器里还混着发布时间；
+     *  剔除时间样式的节点再拼接，避免分区规则误命中「2分钟前」这类文字 */
+    const TIME_LIKE = /^(刚刚|今天|昨天|前天|\d+\s*(秒|分钟|小时|天|周|月)前|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}:\d{2})$/;
+    const readPartition = (root) => {
+        const nodes = [...root.querySelectorAll('.bbs-new-style-bottom__rich-node')];
+        const joined = nodes
+            .map(n => (n.innerText || n.textContent || '').trim())
+            .filter(t => t && !TIME_LIKE.test(t))
+            .join(' ');
+        return joined || readText(root, ['.content-tag-text']);
+    };
+
     const Engine = {
         debounceTimer: null,
 
@@ -67,16 +110,14 @@
             posts.forEach(post => {
                 if (post.dataset.hbProcessed === Config.data.hideMode) return;
 
-                // 提取数据
-                const title = post.querySelector('.bbs-content__title')?.innerText || '';
-                const content = post.querySelector('.bbs-content__content')?.innerText || '';
-                const partition = post.querySelector('.content-tag-text')?.innerText || ''; // 识别分区
+                // 提取数据（新版底栏类名优先，旧版作回退）
+                const title = readText(post, CARD_SEL.title);
+                const content = readText(post, CARD_SEL.content);
+                const partition = readPartition(post); // 识别分区
                 const text = (title + content).toLowerCase();
 
-                const commentEl = post.querySelector('.content-list__comment-cnt');
-                const likeEl = post.querySelector('.content-list__like-cnt');
-                const comments = commentEl ? parseInt(commentEl.textContent.replace(/[^0-9]/g, '') || '0', 10) : -1;
-                const likes = likeEl ? parseInt(likeEl.textContent.replace(/[^0-9]/g, '') || '0', 10) : -1;
+                const comments = readCount(post, CARD_SEL.comment);
+                const likes = readCount(post, CARD_SEL.like);
 
                 let shouldBlock = false;
 
