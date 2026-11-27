@@ -2,10 +2,10 @@
 // @name         小黑盒内容净化器
 // @name:en      HeyBox Content Purifier
 // @namespace    https://heybox.com/
-// @version      4.2.3
-// @description  小黑盒论坛内容过滤：按关键词、零赞零评、分区过滤帖子，净化评论区（插眼、关键词、纯表情、楼中楼），并支持一键导出评论区为 Markdown。反馈问题请加入 Telegram 频道：https://t.me/zzyyffxx，通过这里联系我，修 Bug 更快。
-// @description:zh-CN 小黑盒论坛内容过滤：按关键词、零赞零评、分区过滤帖子，净化评论区（插眼、关键词、纯表情、楼中楼），并支持一键导出评论区为 Markdown。反馈问题请加入 Telegram 频道：https://t.me/zzyyffxx，通过这里联系我，修 Bug 更快。
-// @description:en Filter Xiaoheihe posts and comments (keywords, zero engagement, sections, emoji-only, nested replies), plus one-click export of the comment section to Markdown. Feedback via Telegram: https://t.me/zzyyffxx
+// @version      4.3.0
+// @description  小黑盒论坛内容过滤：按关键词、互动数阈值、分区过滤帖子，净化评论区（插眼、关键词、纯表情、楼中楼），并支持一键导出评论区为 Markdown。反馈问题请加入 Telegram 频道：https://t.me/zzyyffxx，通过这里联系我，修 Bug 更快。
+// @description:zh-CN 小黑盒论坛内容过滤：按关键词、互动数阈值、分区过滤帖子，净化评论区（插眼、关键词、纯表情、楼中楼），并支持一键导出评论区为 Markdown。反馈问题请加入 Telegram 频道：https://t.me/zzyyffxx，通过这里联系我，修 Bug 更快。
+// @description:en Filter Xiaoheihe posts and comments (keywords, engagement thresholds, sections, emoji-only, nested replies), plus one-click export of the comment section to Markdown. Feedback via Telegram: https://t.me/zzyyffxx
 // @author       小小薯 (XXS)
 // @homepage     https://github.com/lijkop/xxs-userscript-engineer
 // @supportURL   https://github.com/lijkop/xxs-userscript-engineer/issues
@@ -31,8 +31,8 @@
             postKeywords: [],      // 标题/内容屏蔽词
             partitionKeywords: [], // 分区屏蔽词 (如：盒友杂谈)
             commentKeywords: ["副屏", "插眼", "cy", "攻略"],
-            blockZeroComment: false,
-            blockZeroLike: false,
+            likeThreshold: null,   // 点赞数 ≤ N 则隐藏；null = 不启用
+            commentThreshold: null, // 评论数 ≤ N 则隐藏；null = 不启用
             blockPureEmoji: false,
             hideMode: 'remove',
             stats: { postsBlocked: 0, commentsBlocked: 0 }
@@ -40,7 +40,15 @@
         load() {
             const saved = GM_getValue('hb_ultimate_config_v4_1');
             if (saved) {
-                this.data = { ...this.data, ...JSON.parse(saved) };
+                const parsed = JSON.parse(saved) || {};
+                const hasLikeThreshold = Object.prototype.hasOwnProperty.call(parsed, 'likeThreshold');
+                const hasCommentThreshold = Object.prototype.hasOwnProperty.call(parsed, 'commentThreshold');
+                this.data = { ...this.data, ...parsed };
+                // 旧版「屏蔽 0 赞 / 0 评」开关迁移为阈值 0，用户不必重新设置
+                if (!hasLikeThreshold) this.data.likeThreshold = parsed.blockZeroLike ? 0 : null;
+                if (!hasCommentThreshold) this.data.commentThreshold = parsed.blockZeroComment ? 0 : null;
+                delete this.data.blockZeroLike;
+                delete this.data.blockZeroComment;
             }
         },
         save() {
@@ -79,8 +87,11 @@
     const readCount = (root, list) => {
         const el = pick(root, list);
         if (!el) return -1;
-        const digits = (el.innerText || el.textContent || '').replace(/[^0-9]/g, '');
-        return digits ? parseInt(digits, 10) : 0;
+        const text = (el.innerText || el.textContent || '').replace(/\s+/g, '');
+        const wan = text.match(/(\d+(?:\.\d+)?)(万|w|W)/);
+        if (wan) return Math.round(parseFloat(wan[1]) * 10000);
+        const digits = text.match(/\d+/);
+        return digits ? parseInt(digits[0], 10) : 0;
     };
 
     /** 分区：新版把话题/榜单文字放进多个 rich-node，同一容器里还混着发布时间；
@@ -129,9 +140,9 @@
                 if (!shouldBlock && Config.data.postKeywords.length > 0) {
                     shouldBlock = Config.data.postKeywords.some(k => text.includes(k.toLowerCase()));
                 }
-                // 规则3：0赞0评
-                if (!shouldBlock && Config.data.blockZeroComment && comments === 0) shouldBlock = true;
-                if (!shouldBlock && Config.data.blockZeroLike && likes === 0) shouldBlock = true;
+                // 规则3：互动数阈值（填 0 即只屏蔽零赞/零评；-1 表示计数未知，不套用）
+                if (!shouldBlock && Config.data.commentThreshold !== null && comments >= 0 && comments <= Config.data.commentThreshold) shouldBlock = true;
+                if (!shouldBlock && Config.data.likeThreshold !== null && likes >= 0 && likes <= Config.data.likeThreshold) shouldBlock = true;
 
                 if (shouldBlock) {
                     if (!post.dataset.hbBlocked) newlyBlocked++;
@@ -452,6 +463,7 @@
                     input:checked + .slider { background-color: #1890ff; }
                     input:checked + .slider:before { transform: translateX(14px); }
                     select { padding: 4px; border-radius: 4px; border: 1px solid #ddd; font-size: 12px; }
+                    .num-input { width: 76px; padding: 4px 6px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; font-size: 12px; }
                     .stats { font-size: 11px; color: #888; text-align: center; margin-top: 10px; background: #f9f9f9; padding: 8px; border-radius: 6px; }
                     #trigger { position: fixed; bottom: 30px; right: 30px; width: 44px; height: 44px; background: #1a1a1a; color: #fff; border-radius: 50%; display: flex; justify-content: center; align-items: center; cursor: pointer; z-index: 2147483646; box-shadow: 0 4px 12px rgba(0,0,0,0.2); transition: transform 0.2s; font-size: 20px; }
                     .btn-row { display: flex; gap: 6px; }
@@ -472,7 +484,7 @@
                 <div id="trigger">🛡️</div>
                 <div id="panel">
                     <div class="header">
-                        <h3>终极净化引擎 V4.1</h3>
+                        <h3>小黑盒内容净化器 V4.3</h3>
                         <div class="close-btn" id="hide-panel">✕</div>
                     </div>
                     <div class="body">
@@ -499,8 +511,8 @@
                             <input type="text" id="kw-post-input" placeholder="输入内容屏蔽词回车...">
                             <div class="tag-cloud" id="kw-post-list">${getTagsHTML(Config.data.postKeywords, 'post')}</div>
                             <div style="margin-top: 10px;">
-                                <div class="row"><span>屏蔽 0 评论</span> <label class="switch"><input type="checkbox" id="chk-0-comment" ${Config.data.blockZeroComment ? 'checked' : ''}><span class="slider"></span></label></div>
-                                <div class="row"><span>屏蔽 0 点赞</span> <label class="switch"><input type="checkbox" id="chk-0-like" ${Config.data.blockZeroLike ? 'checked' : ''}><span class="slider"></span></label></div>
+                                <div class="row"><span>点赞 ≤（留空不启用）</span><input type="number" class="num-input" id="num-like" min="0" step="1" value="${Config.data.likeThreshold ?? ''}"></div>
+                                <div class="row"><span>评论 ≤（留空不启用）</span><input type="number" class="num-input" id="num-comment" min="0" step="1" value="${Config.data.commentThreshold ?? ''}"></div>
                                 <div class="row"><span>处理模式</span>
                                     <select id="sel-mode">
                                         <option value="remove" ${Config.data.hideMode === 'remove' ? 'selected' : ''}>完全隐藏</option>
@@ -570,8 +582,19 @@
                     Engine.refreshAll();
                 };
             };
-            bindToggle('chk-0-comment', 'blockZeroComment');
-            bindToggle('chk-0-like', 'blockZeroLike');
+            const bindThreshold = (id, key) => {
+                const input = root.getElementById(id);
+                input.onchange = () => {
+                    const raw = input.value.trim();
+                    const n = parseInt(raw, 10);
+                    Config.data[key] = raw === '' || !Number.isFinite(n) || n < 0 ? null : n;
+                    if (Config.data[key] === null) input.value = '';
+                    Config.save();
+                    Engine.refreshAll();
+                };
+            };
+            bindThreshold('num-like', 'likeThreshold');
+            bindThreshold('num-comment', 'commentThreshold');
             bindToggle('chk-pure-emoji', 'blockPureEmoji');
 
             root.getElementById('sel-mode').onchange = (e) => {
