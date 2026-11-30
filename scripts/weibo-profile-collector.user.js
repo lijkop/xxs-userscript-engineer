@@ -2,7 +2,7 @@
 // @name         微博主页采集器
 // @name:en      Weibo Profile Collector
 // @namespace    https://github.com/lijkop/xxs-userscript-engineer
-// @version      1.0.0
+// @version      1.0.1
 // @description  采集微博用户主页的公开微博：正文、发布时间、互动数、原文链接与图片地址；可手动滚动或低速自动滚动，自动去重后导出 JSON / CSV / Markdown。
 // @description:zh-CN 采集微博用户主页的公开微博：正文、发布时间、互动数、原文链接与图片地址；可手动滚动或低速自动滚动，自动去重后导出 JSON / CSV / Markdown。
 // @description:en Collect public posts from a Weibo profile: text, time, interaction counts, permalinks and image URLs. Collect while you scroll or with slow auto-scroll, de-duplicate and export JSON / CSV / Markdown.
@@ -658,6 +658,17 @@
     }
   }
 
+  async function copyCSV() {
+    if (!requireData()) return;
+    const ok = await copyText(toCSV());
+    if (ok) {
+      ui.log(`已复制 CSV（${state.records.size} 条）`);
+      ui.toast(`已复制 CSV · ${state.records.size} 条`);
+    } else {
+      ui.toast("复制失败，请改用导出", 2400);
+    }
+  }
+
   function exportJSON() {
     if (!requireData()) return;
     download(exportName("json"), toJSON(), "application/json;charset=utf-8");
@@ -863,7 +874,7 @@
       panel.innerHTML = `
         <header id="hdr">
           <span class="title">微博主页采集</span>
-          <span class="badge" id="badge">v1.0.0</span>
+          <span class="badge" id="badge">v1.0.1</span>
           <button id="collapse" title="折叠">–</button>
         </header>
         <div class="body">
@@ -877,10 +888,11 @@
             <button class="act danger" id="stop" disabled>暂停</button>
             <button class="act" id="probe" style="grid-column: span 2">自检页面结构（只读）</button>
             <button class="act" id="copyMd">复制 MD</button>
+            <button class="act" id="copyJson">复制 JSON</button>
+            <button class="act" id="copyCsv" style="grid-column: span 2">复制 CSV</button>
             <button class="act" id="md">导出 MD</button>
             <button class="act" id="json">导出 JSON</button>
             <button class="act" id="csv">导出 CSV</button>
-            <button class="act" id="copyJson">复制 JSON</button>
             <button class="act" id="clear">清空</button>
           </div>
           <div class="status"><span id="count">0 条</span><span id="meta">滚动 0 屏</span></div>
@@ -925,6 +937,7 @@
         json: root.getElementById("json"),
         csv: root.getElementById("csv"),
         copyJson: root.getElementById("copyJson"),
+        copyCsv: root.getElementById("copyCsv"),
         clear: root.getElementById("clear"),
         count: root.getElementById("count"),
         meta: root.getElementById("meta"),
@@ -967,6 +980,7 @@
       el.csv.addEventListener("click", exportCSV);
       el.copyMd.addEventListener("click", copyMarkdown);
       el.copyJson.addEventListener("click", copyJSON);
+      el.copyCsv.addEventListener("click", copyCSV);
 
       el.clear.addEventListener("click", () => {
         if (!state.records.size) return;
@@ -1117,6 +1131,7 @@
       let hint = "只读取当前页面 DOM，不调用微博接口，不点击/点赞/转发。";
       if (info.kind === "profile") {
         hint +=
+          "\n「复制」直接进剪贴板，不产生文件；「导出」会下载文件，两种都可用。" +
           "\n建议先点『自检页面结构』确认能识别；自动滚动默认关闭。" +
           "\n自动模式每隔 N 秒滚一屏，每 10 屏多休息一次。Esc 暂停，Alt+X 唤出/收起。";
       } else {
