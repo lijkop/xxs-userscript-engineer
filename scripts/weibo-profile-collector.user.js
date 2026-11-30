@@ -2,7 +2,7 @@
 // @name         微博主页采集器
 // @name:en      Weibo Profile Collector
 // @namespace    https://github.com/lijkop/xxs-userscript-engineer
-// @version      1.0.1
+// @version      1.0.2
 // @description  采集微博用户主页的公开微博：正文、发布时间、互动数、原文链接与图片地址；可手动滚动或低速自动滚动，自动去重后导出 JSON / CSV / Markdown。
 // @description:zh-CN 采集微博用户主页的公开微博：正文、发布时间、互动数、原文链接与图片地址；可手动滚动或低速自动滚动，自动去重后导出 JSON / CSV / Markdown。
 // @description:en Collect public posts from a Weibo profile: text, time, interaction counts, permalinks and image URLs. Collect while you scroll or with slow auto-scroll, de-duplicate and export JSON / CSV / Markdown.
@@ -44,7 +44,7 @@
     text: '[class*="_wbtext_"]',
     name: '[class*="_name_"] span',
     source: '[class*="_source_"]',
-    footer: '[class*="_footer_"], [class*="_interaction_"], .WB_footer, .WB_handle',
+    footer: 'footer, [class*="_footer_"], [class*="_interaction_"], .WB_footer, .WB_handle',
   };
 
   const DEFAULTS = {
@@ -88,6 +88,11 @@
     return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
+  /** 去掉正文末尾的「展开 / 收起 / 全文」按钮文字 */
+  function cleanWeiboText(s) {
+    return String(s || "").replace(/\s*(?:展开|收起|全文)\s*$/g, "").trim();
+  }
+
   /** "1,234" / "1.2万" / "3k" → 数字；解析不了返回 null */
   function parseCount(text) {
     if (text == null) return null;
@@ -127,7 +132,10 @@
 
   function profileName() {
     const t = (document.title || "").trim();
-    const m = t.match(/^(.+?)的微博/);
+    // 新版标题形如「@西兰花费算力 的个人主页」，旧版形如「xxx的微博」
+    let m = t.match(/^@?(.+?)的(?:个人主页|微博)/);
+    if (m) return m[1].trim();
+    m = t.match(/^@([^\s]+)/);
     if (m) return m[1].trim();
     return t.split(/[_-]/)[0].trim();
   }
@@ -162,7 +170,13 @@
     if (!candidates.length) return null;
     candidates.sort((x, y) => y.score - x.score);
     const best = candidates[0];
-    return { id: best.id, url: absUrl(best.a.getAttribute("href")), text: best.text };
+    return {
+      id: best.id,
+      url: absUrl(best.a.getAttribute("href")),
+      text: best.text,
+      // 新版微博的时间链接带 title="2026-12-01 02:19"，比「2小时前」精确
+      title: (best.a.getAttribute("title") || "").trim(),
+    };
   }
 
   const COUNT_RULES = [
@@ -174,6 +188,21 @@
   /** 互动数：先读 title/aria-label，再解析文案，最后按位置兜底 */
   function parseInteraction(card) {
     const out = { repost: null, comment: null, like: null, source: "" };
+    const footer = card.querySelector(SEL.footer);
+
+    // 新版微博：<footer aria-label="转发,评论,赞">，计数最准
+    if (footer) {
+      const aria = (footer.getAttribute("aria-label") || "").trim();
+      const m = aria.match(/^(\d[\d,]*)\s*,\s*(\d[\d,]*)\s*,\s*(\d[\d,]*)/);
+      if (m) {
+        return {
+          repost: parseCount(m[1]),
+          comment: parseCount(m[2]),
+          like: parseCount(m[3]),
+          source: "aria",
+        };
+      }
+    }
 
     for (const el of card.querySelectorAll("[title], [aria-label]")) {
       const label = `${el.getAttribute("title") || ""} ${el.getAttribute("aria-label") || ""}`.trim();
@@ -189,7 +218,6 @@
       }
     }
 
-    const footer = card.querySelector(SEL.footer);
     const scope = footer || card;
     const txt = nodeText(scope);
     for (const [key, re] of COUNT_RULES) {
@@ -281,8 +309,8 @@
     const author = nameEl ? nodeText(nameEl).split("\n")[0].trim() : "";
 
     const textEls = [...card.querySelectorAll(SEL.text)];
-    const text = textEls.length ? nodeText(textEls[0]) : "";
-    const repostText = textEls.length > 1 ? nodeText(textEls[1]) : "";
+    const text = textEls.length ? cleanWeiboText(nodeText(textEls[0])) : "";
+    const repostText = textEls.length > 1 ? cleanWeiboText(nodeText(textEls[1])) : "";
 
     const counts = parseInteraction(card);
     const whole = nodeText(card);
@@ -295,8 +323,8 @@
       url: link.url,
       uid: info.uid,
       author: author || profileName(),
-      created_at: normalizeTime(link.text),
-      time_raw: link.text,
+      created_at: normalizeTime(link.title || link.text),
+      time_raw: link.text || link.title,
       source_text: sourceText,
       text,
       repost_text: repostText,
@@ -874,7 +902,7 @@
       panel.innerHTML = `
         <header id="hdr">
           <span class="title">微博主页采集</span>
-          <span class="badge" id="badge">v1.0.1</span>
+          <span class="badge" id="badge">v1.0.2</span>
           <button id="collapse" title="折叠">–</button>
         </header>
         <div class="body">
