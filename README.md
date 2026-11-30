@@ -19,7 +19,7 @@
 | [X (Twitter) 内容屏蔽器](scripts/twitter-content-blocker.user.js) | 关键词 / 用户名 / 零互动屏蔽推文与回复 | x.com、twitter.com | 2.1.2 |
 | [Xtract（X 内容采集）](scripts/xtract.user.js) | 抓主页帖子 / 转帖用户 / 引用推文，可复制正文+评论并导出 | x.com、twitter.com | 1.3.0 |
 | [微博内容屏蔽器](scripts/weibo-content-blocker.user.js) | 关键词屏蔽，支持超话与蓝 V 规则 | weibo.com | 3.4.1 |
-| [微博主页采集器](scripts/weibo-profile-collector.user.js) | 采集用户主页微博正文 / 时间 / 互动数 / 图片，手动或低速自动滚动，复制或导出 JSON / CSV / Markdown | weibo.com | 1.0.2 |
+| [微博主页采集器](scripts/weibo-profile-collector.user.js) | 采集用户主页微博正文 / 时间 / 互动数 / 图片，手动或低速自动滚动，复制或导出 JSON / CSV / Markdown | weibo.com | 1.0.3 |
 | [小红书关键词屏蔽器](scripts/xhs-keyword-blocker.user.js) | 关键词屏蔽，支持隐藏与模糊两种模式 | xiaohongshu.com | 1.0.1 |
 | [小红书评论批量复制](scripts/xhs-comment-copier.user.js) | 一键提取笔记评论到剪贴板 | xiaohongshu.com | 1.1.2 |
 | [豆瓣小组关键词屏蔽器](scripts/douban-group-keyword-blocker.user.js) | 屏蔽命中的小组帖子 | douban.com/group | 1.0.2 |

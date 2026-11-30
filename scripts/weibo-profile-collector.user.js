@@ -2,7 +2,7 @@
 // @name         微博主页采集器
 // @name:en      Weibo Profile Collector
 // @namespace    https://github.com/lijkop/xxs-userscript-engineer
-// @version      1.0.2
+// @version      1.0.3
 // @description  采集微博用户主页的公开微博：正文、发布时间、互动数、原文链接与图片地址；可手动滚动或低速自动滚动，自动去重后导出 JSON / CSV / Markdown。
 // @description:zh-CN 采集微博用户主页的公开微博：正文、发布时间、互动数、原文链接与图片地址；可手动滚动或低速自动滚动，自动去重后导出 JSON / CSV / Markdown。
 // @description:en Collect public posts from a Weibo profile: text, time, interaction counts, permalinks and image URLs. Collect while you scroll or with slow auto-scroll, de-duplicate and export JSON / CSV / Markdown.
@@ -52,6 +52,7 @@
     autoScroll: false, // 默认不自动滚：你手动滑，脚本持续收集
     intervalSec: 5, // 自动滚动基础间隔（秒），最低强制 3 秒
     maxScreens: 30, // 自动滚动最多滚多少屏
+    expandLong: true, // 长微博自动点「展开」补全正文
   };
 
   const STORE_KEY = "weibo_profile_collector_settings_v1";
@@ -352,6 +353,8 @@
     scrolls: 0,
     idleRounds: 0,
     startedAt: 0,
+    expanded: new Set(), // 已点过「展开」的微博 ID
+    expandPending: new Set(), // 已排队、尚未点击的微博 ID
   };
 
   const opts = { ...DEFAULTS };
@@ -380,6 +383,40 @@
     }
   }
 
+  const expandQueue = [];
+  let expandBusy = false;
+
+  function enqueueExpand(el, id) {
+    expandQueue.push({ el, id });
+    drainExpand();
+  }
+
+  /** 一次只展开一条，间隔 0.5–1.2 秒，避免连续动作 */
+  function drainExpand() {
+    if (expandBusy) return;
+    if (!state.running || !opts.expandLong) {
+      expandQueue.length = 0;
+      state.expandPending.clear();
+      return;
+    }
+    const item = expandQueue.shift();
+    if (!item) return;
+    expandBusy = true;
+    setTimeout(() => {
+      if (state.running && opts.expandLong && item.el.isConnected) {
+        try {
+          item.el.click();
+          state.expanded.add(item.id);
+        } catch {
+          /* ignore */
+        }
+      }
+      state.expandPending.delete(item.id);
+      expandBusy = false;
+      drainExpand();
+    }, 500 + Math.random() * 700);
+  }
+
   /** 扫一遍当前 DOM，收集新增记录，返回本轮新增数 */
   function collectOnce() {
     const scoped = [...document.querySelectorAll(SEL.scrollerItem)]
@@ -392,9 +429,23 @@
       const rec = parseCard(card);
       if (!rec) continue;
       const key = `w:${rec.id}`;
-      if (!state.records.has(key)) {
+
+      // 长微博默认只渲染预览，按节奏点「展开」补全正文
+      if (opts.expandLong && !state.expanded.has(rec.id) && !state.expandPending.has(rec.id)) {
+        const expand = card.querySelector('[class*="_wbtext_"] .expand');
+        if (expand) {
+          state.expandPending.add(rec.id);
+          enqueueExpand(expand, rec.id);
+        }
+      }
+
+      const old = state.records.get(key);
+      if (!old) {
         state.records.set(key, rec);
         added++;
+      } else if (rec.text && rec.text.length > (old.text || "").length + 5) {
+        // 展开完成后正文变长，用新结果覆盖旧记录
+        state.records.set(key, rec);
       }
     }
     return added;
@@ -410,6 +461,8 @@
   function stop(reason) {
     if (!state.running) return;
     state.running = false;
+    expandQueue.length = 0;
+    state.expandPending.clear();
     state.stopReason = reason;
     ui.render();
     ui.log(`已暂停：${reason}`);
@@ -902,7 +955,7 @@
       panel.innerHTML = `
         <header id="hdr">
           <span class="title">微博主页采集</span>
-          <span class="badge" id="badge">v1.0.2</span>
+          <span class="badge" id="badge">v1.0.3</span>
           <button id="collapse" title="折叠">–</button>
         </header>
         <div class="body">
@@ -911,6 +964,7 @@
           <div class="row"><label>滚动间隔(秒)</label><input type="number" id="interval" min="3" max="60" step="1"></div>
           <div class="row"><label>最多滚动(屏)</label><input type="number" id="maxScreens" min="5" max="300" step="5"></div>
           <label class="check"><input type="checkbox" id="autoScroll"> 自动低速滚动（关闭＝你手动滑，脚本持续收集）</label>
+          <label class="check"><input type="checkbox" id="expandLong"> 自动展开长微博（只点「展开」，约 1 秒 1 条）</label>
           <div class="btns">
             <button class="act primary" id="start">开始采集</button>
             <button class="act danger" id="stop" disabled>暂停</button>
@@ -957,6 +1011,7 @@
         interval: root.getElementById("interval"),
         maxScreens: root.getElementById("maxScreens"),
         autoScroll: root.getElementById("autoScroll"),
+        expandLong: root.getElementById("expandLong"),
         start: root.getElementById("start"),
         stop: root.getElementById("stop"),
         probe: root.getElementById("probe"),
@@ -1014,6 +1069,9 @@
         if (!state.records.size) return;
         if (!confirm(`确定清空已采集的 ${state.records.size} 条数据？`)) return;
         state.records.clear();
+        state.expanded.clear();
+        state.expandPending.clear();
+        expandQueue.length = 0;
         this.log("已清空");
         this.render();
       });
@@ -1064,6 +1122,14 @@
         saveSettings();
         this.render();
       });
+      el.expandLong.addEventListener("change", () => {
+        opts.expandLong = el.expandLong.checked;
+        if (!opts.expandLong) {
+          expandQueue.length = 0;
+          state.expandPending.clear();
+        }
+        saveSettings();
+      });
 
       // 拖动
       let dragging = null;
@@ -1097,6 +1163,7 @@
       el.interval.value = opts.intervalSec;
       el.maxScreens.value = opts.maxScreens;
       el.autoScroll.checked = opts.autoScroll;
+      el.expandLong.checked = opts.expandLong;
     },
 
     toast(msg, ms = 2200) {
@@ -1160,6 +1227,7 @@
       if (info.kind === "profile") {
         hint +=
           "\n「复制」直接进剪贴板，不产生文件；「导出」会下载文件，两种都可用。" +
+          "\n长微博会自动点「展开」补全正文（约 1 秒 1 条）；只点展开，不点赞/转发。" +
           "\n建议先点『自检页面结构』确认能识别；自动滚动默认关闭。" +
           "\n自动模式每隔 N 秒滚一屏，每 10 屏多休息一次。Esc 暂停，Alt+X 唤出/收起。";
       } else {
@@ -1204,6 +1272,9 @@
       lastUid = uid;
       if (!state.running) {
         state.records.clear();
+        state.expanded.clear();
+        state.expandPending.clear();
+        expandQueue.length = 0;
         state.scrolls = 0;
         ui.log(uid ? `已切换到 UID ${uid}，清空上一页数据` : "已离开用户主页");
         ui.render();
