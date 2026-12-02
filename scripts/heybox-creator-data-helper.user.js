@@ -2,10 +2,10 @@
 // @name         小黑盒创作者数据整理助手
 // @name:en      HeyBox Creator Data Helper
 // @namespace    https://xiaoheihe.cn/
-// @version      1.0.0
-// @description  读取小黑盒创作者中心的作品列表与作品详情，把标题、发布时间、浏览量、点赞量、评论量、互动率、新增粉丝等数据整理成 Markdown / JSON / CSV 并一键复制，列表页可边滚动边累积去重。
-// @description:zh-CN 读取小黑盒创作者中心的作品列表与作品详情，把标题、发布时间、浏览量、点赞量、评论量、互动率、新增粉丝等数据整理成 Markdown / JSON / CSV 并一键复制，列表页可边滚动边累积去重。
-// @description:en Read the post list and post detail of the HeyBox creator center, then turn titles, publish time, views, likes, comments, engagement rates and new followers into Markdown / JSON / CSV with one-click copy. The list view accumulates and de-duplicates as you scroll.
+// @version      1.1.0
+// @description  读取小黑盒创作者中心的作品列表与作品详情，把标题、发布时间、浏览量、点赞量、评论量、互动率、新增粉丝等数据整理成 Markdown / JSON / CSV，面板内可先预览再一键复制或下载，列表页边滚动边累积去重。
+// @description:zh-CN 读取小黑盒创作者中心的作品列表与作品详情，把标题、发布时间、浏览量、点赞量、评论量、互动率、新增粉丝等数据整理成 Markdown / JSON / CSV，面板内可先预览再一键复制或下载，列表页边滚动边累积去重。
+// @description:en Read the post list and post detail of the HeyBox creator center, then turn titles, publish time, views, likes, comments, engagement rates and new followers into Markdown / JSON / CSV. Preview inside the panel, then copy or download. The list view accumulates and de-duplicates as you scroll.
 // @author       小小薯 (XXS)
 // @homepage     https://github.com/lijkop/xxs-userscript-engineer
 // @supportURL   https://github.com/lijkop/xxs-userscript-engineer/issues
@@ -13,6 +13,8 @@
 // @downloadURL  https://raw.githubusercontent.com/lijkop/xxs-userscript-engineer/main/scripts/heybox-creator-data-helper.user.js
 // @match        *://xiaoheihe.cn/*
 // @match        *://*.xiaoheihe.cn/*
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @grant        GM_setClipboard
 // @grant        GM_registerMenuCommand
 // @grant        GM_notification
@@ -28,8 +30,17 @@
     // 0. 常量
     // ==========================================
 
-    const VERSION = '1.0.0';
+    const VERSION = '1.1.0';
     const HOST_ID = 'xhh-creator-data-host';
+
+    // 只记住用户选的导出格式，属于脚本自有设置
+    const FORMAT_KEY = 'xxs:heybox-creator-data:format:v1';
+
+    const FORMATS = {
+        md: { label: 'Markdown', ext: 'md', mime: 'text/markdown;charset=utf-8' },
+        json: { label: 'JSON', ext: 'json', mime: 'application/json;charset=utf-8' },
+        csv: { label: 'CSV', ext: 'csv', mime: 'text/csv;charset=utf-8' }
+    };
 
     // 列表卡片里的指标顺序（站点没有单独标签时的兜底映射）
     const LIST_LABELS = ['浏览量', '点赞量', '评论量', '分享量', '收藏量'];
@@ -101,7 +112,35 @@
     }
 
     // ==========================================
-    // 2. 页面判定
+    // 2. 设置（只存导出格式）
+    // ==========================================
+
+    const Settings = {
+        format: 'md',
+
+        load() {
+            try {
+                if (typeof GM_getValue !== 'function') return;
+                const saved = GM_getValue(FORMAT_KEY, '');
+                if (saved && FORMATS[saved]) this.format = saved;
+            } catch (e) {
+                /* 读取失败就用默认值 */
+            }
+        },
+
+        setFormat(format) {
+            if (!FORMATS[format] || this.format === format) return;
+            this.format = format;
+            try {
+                if (typeof GM_setValue === 'function') GM_setValue(FORMAT_KEY, format);
+            } catch (e) {
+                /* 写不进去也不影响本次使用 */
+            }
+        }
+    };
+
+    // ==========================================
+    // 3. 页面判定
     // ==========================================
 
     function pageKind() {
@@ -113,7 +152,7 @@
     }
 
     // ==========================================
-    // 3. 读取：作品详情
+    // 4. 读取：作品详情
     // ==========================================
 
     function readDetail() {
@@ -151,7 +190,7 @@
     }
 
     // ==========================================
-    // 4. 读取：作品列表
+    // 5. 读取：作品列表
     // ==========================================
 
     function pickCardLink(card) {
@@ -206,30 +245,33 @@
     }
 
     // ==========================================
-    // 5. 累积与去重（虚拟列表边滚边收）
+    // 6. 累积与去重（虚拟列表边滚边收）
     // ==========================================
 
     const Store = {
         map: new Map(),
+        // 清空后要忽略"当时就在页面上"的卡片，否则下一帧又被重新加回来
+        ignored: new Set(),
+        // 内容版本号：变了才重新生成预览，避免复制内容与预览对不上
+        version: 0,
 
         keyOf(record) {
             return `${record.title}__${record.createAt}`;
         },
 
         merge(records) {
-            let added = 0;
-            if (!Array.isArray(records)) return 0;
+            let changed = false;
+            if (!Array.isArray(records)) return false;
             records.forEach(record => {
                 const key = this.keyOf(record);
-                if (this.map.has(key)) {
-                    // 同一作品指标会变，用最新的覆盖
-                    this.map.set(key, record);
-                    return;
-                }
+                if (this.ignored.has(key)) return;
+                const prev = this.map.get(key);
+                if (prev && JSON.stringify(prev) === JSON.stringify(record)) return;
                 this.map.set(key, record);
-                added += 1;
+                changed = true;
             });
-            return added;
+            if (changed) this.version += 1;
+            return changed;
         },
 
         list() {
@@ -242,13 +284,22 @@
 
         clear() {
             const n = this.map.size;
+            this.map.forEach((_, key) => this.ignored.add(key));
             this.map.clear();
+            this.version += 1;
             return n;
+        },
+
+        /** 换页面/换路由时解除忽略，让新页面从头收 */
+        resetIgnore() {
+            if (!this.ignored.size) return;
+            this.ignored.clear();
+            this.version += 1;
         }
     };
 
     // ==========================================
-    // 6. 导出
+    // 7. 生成内容
     // ==========================================
 
     const metricNamesOf = records => [
@@ -352,8 +403,52 @@
         return '\uFEFF' + lines.join('\r\n');
     }
 
+    /**
+     * 按当前页面与格式产出文本。详情页只有 Markdown。
+     */
+    function buildContent(kind, format) {
+        if (kind === 'detail') {
+            const detail = readDetail();
+            if (!detail) return null;
+            return { text: detailMarkdown(detail), detail };
+        }
+        if (kind === 'list') {
+            const records = Store.list();
+            if (!records.length) return null;
+            const text = format === 'json'
+                ? listJson(records)
+                : (format === 'csv' ? listCsv(records) : listMarkdown(records));
+            return { text, records };
+        }
+        return null;
+    }
+
+    /**
+     * 内容缓存：预览和复制必须拿到同一份文本。
+     * 采集时间戳每次调用都会变，不缓存就会出现"预览 01:19:51 / 复制 01:19:53"。
+     */
+    const ContentCache = {
+        key: '',
+        value: null,
+
+        /** 数据变了才作废，格式或页面变了也要作废 */
+        invalidate() {
+            this.key = '';
+            this.value = null;
+        },
+
+        get(kind, format, detailOnly) {
+            const key = detailOnly ? `detail|md|${location.href}` : `list|${format}|${Store.version}`;
+            if (this.key === key) return this.value;
+            const content = buildContent(kind, detailOnly ? 'md' : format);
+            this.key = key;
+            this.value = content;
+            return content;
+        }
+    };
+
     // ==========================================
-    // 7. 剪贴板
+    // 8. 复制 / 下载
     // ==========================================
 
     async function copyText(text) {
@@ -375,8 +470,23 @@
         if (!ok) throw new Error('浏览器拒绝了剪贴板写入');
     }
 
+    function downloadText(filename, text, mime) {
+        const blob = new Blob([text], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+            a.remove();
+            URL.revokeObjectURL(url);
+        }, 1000);
+    }
+
     // ==========================================
-    // 8. 界面（Shadow DOM，默认收起）
+    // 9. 界面（Shadow DOM，默认收起）
     // ==========================================
 
     const UI = {
@@ -386,6 +496,8 @@
         dot: null,
         toastBox: null,
         busy: false,
+        lastPreview: '',
+        lastFormat: '',
 
         mount() {
             if (this.host) return;
@@ -424,7 +536,7 @@
     --xhh-main-fg: #ffffff;
     --xhh-danger: #d93025;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1.5;
     color: var(--xhh-fg);
   }
@@ -442,7 +554,7 @@
     }
   }
 
-  /* 入口圆点：实色 + 阴影，hover 放大 */
+  /* 入口：实色圆点，hover 放大 */
   .xhh-dot {
     position: fixed; right: 24px; bottom: 24px;
     width: 40px; height: 40px; border-radius: 50%;
@@ -456,7 +568,6 @@
   .xhh-dot:hover { opacity: 1; transform: scale(1.08); }
   .xhh-dot:focus-visible { outline: 2px solid var(--xhh-fg); outline-offset: 3px; }
 
-  /* 运行/有数据时的胶囊 */
   .xhh-capsule {
     position: fixed; right: 24px; bottom: 24px;
     display: flex; align-items: center; gap: 6px;
@@ -474,7 +585,9 @@
   @keyframes xhh-pulse { 0%,100% { opacity: 1 } 50% { opacity: .25 } }
 
   .xhh-panel {
-    position: fixed; top: 88px; right: 24px; width: 336px;
+    position: fixed; top: 88px; right: 24px; width: 348px;
+    display: flex; flex-direction: column;
+    max-height: calc(100vh - 120px);
     background: var(--xhh-bg); color: var(--xhh-fg);
     border: 1px solid var(--xhh-line); border-radius: 12px;
     box-shadow: 0 10px 30px rgba(0,0,0,.24);
@@ -486,45 +599,91 @@
     display: flex; align-items: center; gap: 8px;
     padding: 10px 12px; background: var(--xhh-soft);
     border-bottom: 1px solid var(--xhh-line);
-    cursor: move; user-select: none;
+    cursor: move; user-select: none; flex: none;
   }
-  .xhh-title { flex: 1; font-size: 14px; font-weight: 600; }
+  .xhh-title { flex: 1; font-size: 13px; font-weight: 600; }
   .xhh-ver { font-size: 11px; color: var(--xhh-sub); }
   .xhh-icon {
     width: 24px; height: 24px; border: 0; border-radius: 6px;
     background: transparent; color: var(--xhh-sub);
-    font-size: 14px; line-height: 1; cursor: pointer;
+    font-family: inherit; font-size: 13px; line-height: 1; cursor: pointer;
   }
   .xhh-icon:hover { background: var(--xhh-line); color: var(--xhh-fg); }
   .xhh-icon:focus-visible { outline: 2px solid var(--xhh-main); outline-offset: 1px; }
 
-  .xhh-body { padding: 12px; }
-  .xhh-status {
-    display: flex; align-items: baseline; gap: 6px;
-    margin-bottom: 10px; font-size: 12px; color: var(--xhh-sub);
+  .xhh-body {
+    padding: 12px; display: flex; flex-direction: column; gap: 10px;
+    overflow-y: auto; min-height: 0;
   }
-  .xhh-status b { color: var(--xhh-fg); font-weight: 600; }
 
+  /* 元信息：当前页面 + 数量 */
+  .xhh-meta {
+    display: flex; align-items: baseline; gap: 6px;
+    font-size: 12px; color: var(--xhh-sub);
+  }
+  .xhh-meta b { color: var(--xhh-fg); font-weight: 600; }
+  .xhh-sep { opacity: .5; }
+
+  .xhh-label {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    font-size: 12px; color: var(--xhh-sub);
+  }
+  .xhh-label span { font-size: 11px; }
+
+  /* 分段选择器 */
+  .xhh-seg {
+    display: flex; gap: 2px; padding: 2px;
+    background: var(--xhh-soft); border: 1px solid var(--xhh-line);
+    border-radius: 8px;
+  }
+  .xhh-seg__item {
+    flex: 1 1 0; padding: 6px 8px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--xhh-sub);
+    font-family: inherit; font-size: 12px; cursor: pointer;
+  }
+  .xhh-seg__item:hover { color: var(--xhh-fg); }
+  .xhh-seg__item:focus-visible { outline: 2px solid var(--xhh-main); outline-offset: -1px; }
+  .xhh-seg__item[aria-selected="true"] {
+    background: var(--xhh-bg); color: var(--xhh-fg);
+    font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.14);
+  }
+
+  /* 预览 */
+  .xhh-preview {
+    margin: 0; padding: 8px 10px;
+    height: 168px; overflow: auto;
+    background: var(--xhh-soft); border: 1px solid var(--xhh-line);
+    border-radius: 8px;
+    font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+    font-size: 11px; line-height: 1.55; color: var(--xhh-fg);
+    white-space: pre-wrap; word-break: break-all;
+  }
+  .xhh-preview:focus-visible { outline: 2px solid var(--xhh-main); outline-offset: 1px; }
+  .xhh-preview.is-empty { color: var(--xhh-sub); }
+
+  /* 按钮 */
   .xhh-btn {
     width: 100%; padding: 9px 12px; border: 1px solid var(--xhh-line);
-    border-radius: 8px; background: var(--xhh-soft); color: var(--xhh-fg);
+    border-radius: 8px; background: var(--xhh-bg); color: var(--xhh-fg);
     font-family: inherit; font-size: 13px; cursor: pointer;
   }
   .xhh-btn:hover { border-color: var(--xhh-main); }
   .xhh-btn:focus-visible { outline: 2px solid var(--xhh-main); outline-offset: 1px; }
-  .xhh-btn[disabled] { opacity: .55; cursor: progress; }
+  .xhh-btn[disabled] { opacity: .5; cursor: not-allowed; }
+  .xhh-btn[disabled]:hover { border-color: var(--xhh-line); }
 
   .xhh-btn.primary {
     background: var(--xhh-main); border-color: var(--xhh-main);
-    color: var(--xhh-main-fg); font-weight: 600; margin-bottom: 8px;
+    color: var(--xhh-main-fg); font-weight: 600;
   }
+  .xhh-btn.primary:hover { filter: brightness(1.06); }
   .xhh-btn.danger { color: var(--xhh-danger); }
+  .xhh-btn.danger:hover { border-color: var(--xhh-danger); }
+
   .xhh-row { display: flex; gap: 8px; }
   .xhh-row .xhh-btn { flex: 1 1 0; }
 
-  .xhh-hint {
-    margin-top: 10px; font-size: 11px; line-height: 1.6; color: var(--xhh-sub);
-  }
+  .xhh-hint { font-size: 11px; line-height: 1.6; color: var(--xhh-sub); }
 
   .xhh-toasts {
     position: fixed; right: 24px; bottom: 76px;
@@ -549,7 +708,7 @@
 </style>
 
 <div class="xhh-wrap">
-  <div class="xhh-dot" id="xhh-dot" role="button" tabindex="0" title="小黑盒创作者数据整理助手（Alt+X）">盒</div>
+  <div class="xhh-dot" id="xhh-dot" role="button" tabindex="0" title="创作者数据整理（Alt+X）">盒</div>
 
   <div class="xhh-capsule" id="xhh-capsule" role="button" tabindex="0" hidden>
     <span class="xhh-capsule-dot" id="xhh-capsule-dot"></span>
@@ -562,24 +721,32 @@
       <span class="xhh-ver">v${VERSION}</span>
       <button class="xhh-icon" id="xhh-close" title="收起（Esc）">✕</button>
     </div>
+
     <div class="xhh-body">
-      <div class="xhh-status">
-        <span>当前页面</span><b id="xhh-page">识别中…</b>
-      </div>
-      <div class="xhh-status">
-        <span>已收集</span><b id="xhh-count">0</b><span>条</span>
+      <div class="xhh-meta">
+        <span id="xhh-page">识别中…</span>
+        <span class="xhh-sep">·</span>
+        <span>已收集 <b id="xhh-count">0</b> 条</span>
       </div>
 
-      <button class="xhh-btn primary" id="xhh-copy-md">复制 Markdown</button>
-      <div class="xhh-row">
-        <button class="xhh-btn" id="xhh-copy-json">复制 JSON</button>
-        <button class="xhh-btn" id="xhh-copy-csv">复制 CSV</button>
+      <div class="xhh-label">导出格式</div>
+      <div class="xhh-seg" id="xhh-seg" role="tablist" aria-label="导出格式">
+        <button class="xhh-seg__item" role="tab" data-format="md" aria-selected="true">Markdown</button>
+        <button class="xhh-seg__item" role="tab" data-format="json" aria-selected="false">JSON</button>
+        <button class="xhh-seg__item" role="tab" data-format="csv" aria-selected="false">CSV</button>
       </div>
-      <div class="xhh-row" style="margin-top:8px">
+
+      <div class="xhh-label">预览<span id="xhh-preview-size"></span></div>
+      <pre class="xhh-preview is-empty" id="xhh-preview" tabindex="0">暂无数据</pre>
+
+      <button class="xhh-btn primary" id="xhh-copy" disabled>复制 Markdown</button>
+
+      <div class="xhh-row">
+        <button class="xhh-btn" id="xhh-download" disabled>下载文件</button>
         <button class="xhh-btn danger" id="xhh-clear">清空已收集</button>
       </div>
 
-      <div class="xhh-hint" id="xhh-hint">列表页会边滚动边累积，重复作品自动去重；详情页复制的是当前这一篇的完整数据。</div>
+      <div class="xhh-hint" id="xhh-hint">列表页会边滚动边累积，重复作品自动去重。</div>
     </div>
   </div>
 
@@ -606,11 +773,20 @@
                 });
             });
 
-            root.getElementById('xhh-copy-md').addEventListener('click', () => this.doCopy('md'));
-            root.getElementById('xhh-copy-json').addEventListener('click', () => this.doCopy('json'));
-            root.getElementById('xhh-copy-csv').addEventListener('click', () => this.doCopy('csv'));
+            // 分段选择器
+            root.getElementById('xhh-seg').addEventListener('click', e => {
+                const btn = e.target.closest('[data-format]');
+                if (!btn || btn.hidden) return;
+                Settings.setFormat(btn.dataset.format);
+                ContentCache.invalidate();
+                this.renderPreview(true);
+            });
+
+            root.getElementById('xhh-copy').addEventListener('click', () => this.doCopy());
+            root.getElementById('xhh-download').addEventListener('click', () => this.doDownload());
             root.getElementById('xhh-clear').addEventListener('click', () => {
                 const n = Store.clear();
+                ContentCache.invalidate();
                 this.refresh();
                 this.toast(n ? `已清空 ${n} 条记录` : '本来就没有记录', n ? 'ok' : 'err');
             });
@@ -651,6 +827,7 @@
 
         setOpen(open) {
             this.panel.hidden = !open;
+            if (open) this.renderPreview(true);
             this.refreshEntry();
         },
 
@@ -672,20 +849,89 @@
             else if (hasData) textEl.textContent = `已抓 ${Store.size}`;
         },
 
+        /**
+         * 同步页面数据：列表页把新渲染出的卡片并进 Store。
+         * 详情页不累积，每次直接读当前这一篇。
+         */
+        syncData() {
+            const kind = pageKind();
+            if (kind !== 'list') return kind;
+            const result = readList();
+            if (result) Store.merge(result.records);
+            return kind;
+        },
+
         refresh() {
             if (!this.root) return;
-            const kind = pageKind();
-            const pageEl = this.root.getElementById('xhh-page');
-            pageEl.textContent = kind === 'detail' ? '作品详情' : (kind === 'list' ? '作品列表' : '未识别');
+            const kind = this.syncData();
+
+            this.root.getElementById('xhh-page').textContent =
+                kind === 'detail' ? '作品详情' : (kind === 'list' ? '作品列表' : '未识别');
             this.root.getElementById('xhh-count').textContent = Store.size;
+
+            this.applyFormatAvailability(kind);
+            this.renderPreview(false);
             this.refreshEntry();
+        },
+
+        /** 详情页只有 Markdown，另外两种格式直接不显示，避免点了没反应 */
+        applyFormatAvailability(kind) {
+            const root = this.root;
+            const isDetail = kind === 'detail';
+
+            root.querySelectorAll('#xhh-seg [data-format]').forEach(btn => {
+                btn.hidden = isDetail && btn.dataset.format !== 'md';
+            });
+
+            if (isDetail && Settings.format !== 'md') Settings.setFormat('md');
+        },
+
+        renderPreview(force) {
+            const root = this.root;
+            const kind = pageKind();
+            const format = Settings.format;
+
+            // 同步格式选择态
+            root.querySelectorAll('#xhh-seg [data-format]').forEach(btn => {
+                btn.setAttribute('aria-selected', btn.dataset.format === format ? 'true' : 'false');
+            });
+
+            const content = ContentCache.get(kind, format, kind === 'detail');
+            const text = content ? content.text : '';
+            const label = FORMATS[format].label;
+
+            const copyBtn = root.getElementById('xhh-copy');
+            const dlBtn = root.getElementById('xhh-download');
+            const preview = root.getElementById('xhh-preview');
+            const sizeEl = root.getElementById('xhh-preview-size');
+
+            copyBtn.textContent = this.busy ? '正在读取页面…' : `复制 ${label}`;
+            copyBtn.disabled = this.busy || !text;
+            dlBtn.disabled = this.busy || !text;
+
+            // 内容没变就不重绘，避免滚动时闪烁和滚动位置丢失
+            const cacheKey = `${kind}|${format}|${Store.version}|${text.length}|${location.href}`;
+            if (!force && cacheKey === this.lastPreview) return;
+            this.lastPreview = cacheKey;
+
+            if (!text) {
+                preview.classList.add('is-empty');
+                preview.textContent = kind === 'detail'
+                    ? '数据还没加载出来，稍等一下…'
+                    : (kind === 'list' ? '暂无可整理的作品数据' : '请打开创作者中心的作品列表或作品详情页');
+                sizeEl.textContent = '';
+                return;
+            }
+
+            preview.classList.remove('is-empty');
+            preview.textContent = text;
+            preview.scrollTop = 0;
+            sizeEl.textContent = `${text.length.toLocaleString()} 字符`;
         },
 
         setBusy(busy) {
             this.busy = busy;
-            const btn = this.root.getElementById('xhh-copy-md');
-            btn.disabled = busy;
-            btn.textContent = busy ? '正在读取页面…' : '复制 Markdown';
+            this.renderPreview(true);
             this.refreshEntry();
         },
 
@@ -698,69 +944,6 @@
             setTimeout(() => el.remove(), 2200);
         },
 
-        // ---------------- 复制 ----------------
-
-        async collectOnce() {
-            const kind = pageKind();
-            if (kind === 'detail') return readDetail();
-            if (kind === 'list') return readList();
-            return null;
-        },
-
-        async doCopy(format) {
-            if (this.busy) return;
-
-            this.setBusy(true);
-
-            try {
-                let result = null;
-                // 详情页指标是异步加载的，给最多 5 秒
-                for (let i = 0; i < 20; i += 1) {
-                    result = await this.collectOnce();
-                    if (result) break;
-                    await new Promise(resolve => setTimeout(resolve, 250));
-                }
-
-                if (!result) {
-                    this.toast('没找到作品数据：请打开创作者中心的作品列表或作品详情页', 'err');
-                    return;
-                }
-
-                if (result.kind === 'detail') {
-                    if (format !== 'md') {
-                        this.toast('详情页只整理 Markdown', 'err');
-                        return;
-                    }
-                    await copyText(detailMarkdown(result));
-                    const metricCount = result.sections.reduce((n, s) => n + s.metrics.length, 0);
-                    this.toast(`已复制详情：${metricCount} 项指标`, 'ok');
-                    this.notify(`已复制《${result.info.title || '当前作品'}》的 ${metricCount} 项数据`);
-                    return;
-                }
-
-                const added = Store.merge(result.records);
-                this.refresh();
-
-                const records = Store.list();
-                let text = '';
-                if (format === 'json') text = listJson(records);
-                else if (format === 'csv') text = listCsv(records);
-                else text = listMarkdown(records);
-
-                await copyText(text);
-                this.toast(
-                    `已复制 ${records.length} 条（本次新增 ${added}）`,
-                    'ok'
-                );
-                this.notify(`已复制 ${records.length} 条作品数据`);
-            } catch (error) {
-                console.error('[小黑盒创作者数据] 复制失败', error);
-                this.toast('复制失败：' + (error && error.message ? error.message : '未知错误'), 'err');
-            } finally {
-                this.setBusy(false);
-            }
-        },
-
         notify(text) {
             if (typeof GM_notification !== 'function') return;
             try {
@@ -768,11 +951,92 @@
             } catch (e) {
                 /* 通知不可用就算了 */
             }
+        },
+
+        // ---------------- 操作 ----------------
+
+        /** 取当前要输出的内容；详情页指标是异步加载的，给最多 5 秒 */
+        async resolveContent() {
+            for (let i = 0; i < 20; i += 1) {
+                const kind = pageKind();
+                if (kind === 'detail') {
+                    const detail = readDetail();
+                    if (detail) {
+                        return { kind, text: detailMarkdown(detail), detail };
+                    }
+                } else if (kind === 'list') {
+                    const result = readList();
+                    if (result) Store.merge(result.records);
+                    if (Store.size) {
+                        // 复用预览用过的同一份缓存，保证复制内容与预览完全一致
+                        const content = ContentCache.get('list', Settings.format, false);
+                        if (content) return { kind, text: content.text, records: content.records };
+                    }
+                } else {
+                    return null;
+                }
+                await new Promise(resolve => setTimeout(resolve, 250));
+            }
+            return null;
+        },
+
+        describe(result) {
+            if (!result) return '';
+            if (result.kind === 'detail') {
+                const n = result.detail.sections.reduce((sum, s) => sum + s.metrics.length, 0);
+                return `《${result.detail.info.title || '当前作品'}》${n} 项指标`;
+            }
+            return `${result.records.length} 条作品`;
+        },
+
+        async doCopy() {
+            if (this.busy) return;
+            this.setBusy(true);
+            try {
+                const result = await this.resolveContent();
+                if (!result) {
+                    this.toast('没找到作品数据：请打开创作者中心的作品列表或作品详情页', 'err');
+                    return;
+                }
+                await copyText(result.text);
+                const label = FORMATS[Settings.format].label;
+                this.toast(`已复制 ${label}：${this.describe(result)}`, 'ok');
+                this.notify(`已复制 ${label}：${this.describe(result)}`);
+            } catch (error) {
+                console.error('[小黑盒创作者数据] 复制失败', error);
+                this.toast('复制失败：' + (error && error.message ? error.message : '未知错误'), 'err');
+            } finally {
+                this.setBusy(false);
+                this.refresh();
+            }
+        },
+
+        async doDownload() {
+            if (this.busy) return;
+            this.setBusy(true);
+            try {
+                const result = await this.resolveContent();
+                if (!result) {
+                    this.toast('没找到作品数据：请打开创作者中心的作品列表或作品详情页', 'err');
+                    return;
+                }
+                const format = result.kind === 'detail' ? 'md' : Settings.format;
+                const meta = FORMATS[format];
+                const name = `小黑盒创作者数据-${result.kind === 'detail' ? '详情' : '列表'}-${stamp()}.${meta.ext}`;
+                downloadText(name, result.text, meta.mime);
+                this.toast(`已下载 ${name}`, 'ok');
+            } catch (error) {
+                console.error('[小黑盒创作者数据] 下载失败', error);
+                this.toast('下载失败：' + (error && error.message ? error.message : '未知错误'), 'err');
+            } finally {
+                this.setBusy(false);
+                this.refresh();
+            }
         }
     };
 
     // ==========================================
-    // 9. 页面生命周期
+    // 10. 页面生命周期
     // ==========================================
 
     let lastKind = '';
@@ -791,13 +1055,23 @@
             UI.mount();
         }
 
+        // 换页面类型或换路由：清掉"清空后忽略"的名单，新页面从头收
         if (kind !== lastKind) {
             lastKind = kind;
+            Store.resetIgnore();
+            ContentCache.invalidate();
+            UI.refresh();
+            return;
+        }
+
+        if (kind === 'list') {
+            // 新卡片进 Store 会让 version 变化，预览随之重算
             UI.refresh();
         }
     }
 
     function boot() {
+        Settings.load();
         syncPage();
 
         // SPA：整页 DOM 变化很频繁，做 150ms 防抖
