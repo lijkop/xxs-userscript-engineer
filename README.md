@@ -14,6 +14,7 @@
 | [小黑盒弹窗自动关闭](scripts/heybox-popup-dismiss.user.js) | 自动点掉小黑盒的“取消”弹窗 | xiaoheihe.cn | 1.0.2 |
 | [小黑盒内容净化器](scripts/heybox-content-purifier.user.js) | 帖子与评论区的关键词 / 分区 / 互动数阈值过滤 | xiaoheihe.cn | 4.3.0 |
 | [小黑盒收藏夹整理器](scripts/heybox-favour-organizer.user.js) | 批量抓取收藏帖正文与评论，每条存一个 MD 并打包成 ZIP | xiaoheihe.cn | 1.0.0 |
+| [小黑盒创作者数据整理助手](scripts/heybox-creator-data-helper.user.js) | 读取创作者中心作品列表与详情，整理成 Markdown / JSON / CSV 一键复制，列表页滚动累积去重 | xiaoheihe.cn | 1.0.0 |
 | [论坛内容过滤器](scripts/forum-content-filter.user.js) | 多论坛综合过滤器：Linux.do 多维过滤、Reddit 帖子/评论屏蔽、V2EX 回复水帖隐藏及三站共享回复水帖词 | linux.do、reddit.com、v2ex.com | 1.0.0 |
 | [V2EX 关键词屏蔽器](scripts/v2ex-keyword-blocker.user.js) | 三组关键词隐藏帖子与评论 | v2ex.com | 1.0.1 |
 | [X (Twitter) 内容屏蔽器](scripts/twitter-content-blocker.user.js) | 关键词 / 用户名 / 零互动屏蔽推文与回复 | x.com、twitter.com | 2.1.2 |
